@@ -1,0 +1,52 @@
+Subject: [PATCH] phy: airoha: support PCIe mode on AN7581 USB PHY
+
+The new AN7581 USB PHY driver always configures the SerDes for USB3 and
+ignores PHY_MODE_PCIE. The AN7581 USB2 SerDes port is also routed to
+PCIe2, so pcie2 never gets a link and the MT7996 second HIF never
+enumerates. Restore the old driver behaviour: skip USB3 init and power
+on/off in PCIe mode and forward PHY_MODE_PCIE to the SerDes PHY.
+---
+--- a/drivers/phy/airoha/phy-an7581-usb.c
++++ b/drivers/phy/airoha/phy-an7581-usb.c
+@@ -275,6 +275,9 @@
+ 		an7581_usb_phy_u2_init(priv);
+ 		break;
+ 	case PHY_TYPE_USB3:
++		if (phy_get_mode(phy) == PHY_MODE_PCIE)
++			return 0;
++
+ 		ret = phy_set_mode(priv->serdes_phy, PHY_MODE_USB_DEVICE_SS);
+ 		if (ret)
+ 			return ret;
+@@ -321,6 +324,9 @@
+ 		an7581_usb_phy_u2_power_on(priv);
+ 		break;
+ 	case PHY_TYPE_USB3:
++		if (phy_get_mode(phy) == PHY_MODE_PCIE)
++			return 0;
++
+ 		an7581_usb_phy_u3_power_on(priv);
+ 		break;
+ 	default:
+@@ -361,6 +367,9 @@
+ 		an7581_usb_phy_u2_power_off(priv);
+ 		break;
+ 	case PHY_TYPE_USB3:
++		if (phy_get_mode(phy) == PHY_MODE_PCIE)
++			return 0;
++
+ 		an7581_usb_phy_u3_power_off(priv);
+ 		break;
+ 	default:
+@@ -410,6 +419,11 @@
+ 	switch (instance->type) {
+ 	case PHY_TYPE_USB2:
+ 		return an7581_usb_phy_u2_set_mode(priv, mode);
++	case PHY_TYPE_USB3:
++		if (mode == PHY_MODE_PCIE)
++			return phy_set_mode(priv->serdes_phy, mode);
++
++		return 0;
+ 	default:
+ 		return 0;
+ 	}
