@@ -1,20 +1,20 @@
 From a952507ca094d4e77bea78b462a0482d3c546c9e Mon Sep 17 00:00:00 2001
 From: Lorenzo Bianconi <lorenzo@kernel.org>
 Date: Wed, 9 Sep 2026 21:06:05 +0200
-Subject: [PATCH 48/50] net: airoha: add LRO offload support
+Subject: [PATCH 48/50] net: airoha: add HW GRO offload support
 
-Introduce LRO offload support to the airoha_eth driver, leveraging
+Introduce HW GRO offload support to the airoha_eth driver, leveraging
 the EN7581/AN7583 SoC's 8 dedicated LRO hardware queues mapped to RX
-queues 24-31. LRO offloading does not support Scatter-Gather (SG) so
+queues 24-31. HW GRO offloading does not support Scatter-Gather (SG) so
 it is required to increase the page_pool allocation order to 2 for RX
 queues 24-31 (LRO queues).
 
 Since LRO is configured per-QDMA and shared across all devices using
-it, LRO is mutually exclusive with multiple devices bound to the
-same QDMA block. NETIF_F_LRO availability is re-evaluated whenever the
+it, NETIF_F_GRO_HW is mutually exclusive with multiple devices bound to the
+same QDMA block. NETIF_F_GRO_HW availability is re-evaluated whenever the
 QDMA user count changes (device registration and runtime QDMA
 migration): airoha_update_netdev_features() drops the feature when the
-QDMA has more than one user, while airoha_dev_set_qdma() re-enables LRO
+QDMA has more than one user, while airoha_dev_set_qdma() re-enables HW GRO
 on the destination QDMA after a migration so that a running device
 keeps it active on the new QDMA block.
 
@@ -32,10 +32,10 @@ Aggregated skbs are marked SKB_GSO_DODGY so that the stack recomputes
 gso_segs from gso_size and does not merge the aggregate into the GRO
 engine.
 
-Performance comparison between sw GRO and LRO has been carried out using
+Performance comparison between sw GRO and HW GRO has been carried out using
 a 10Gbps NIC:
 GRO:    ~2.7 Gbps
-LRO:    ~8.2 Gbps
+HW GRO: ~8.2 Gbps
 
 Tested-by: Madhur Agrawal <madhur.agrawal@airoha.com>
 Signed-off-by: Lorenzo Bianconi <lorenzo@kernel.org>
@@ -456,15 +456,15 @@ Signed-off-by: Jakub Kicinski <kuba@kernel.org>
 +
 +	/* LRO is configured on the QDMA and it is shared between all
 +	 * the devices using it. Refuse to open a second device on the
-+	 * same QDMA if LRO is enabled on any device sharing it or if
-+	 * this device has LRO enabled in its feature set.
++	 * same QDMA if HW GRO is enabled on any device sharing it or if
++	 * this device has HW GRO enabled in its feature set.
 +	 */
 +	qdma = airoha_qdma_deref(dev);
 +	qdma_id = qdma - &qdma->eth->qdma[0];
 +
 +	if (qdma->users > 1 && (airoha_fe_lro_is_enabled(qdma->eth, qdma_id) ||
-+				(netdev->features & NETIF_F_LRO))) {
-+		netdev_warn(netdev, "required to disable LRO on QDMA%d\n",
++				(netdev->features & NETIF_F_GRO_HW))) {
++		netdev_warn(netdev, "required to disable HW GRO on QDMA%d\n",
 +			    qdma_id);
 +		return -EBUSY;
 +	}
@@ -482,7 +482,7 @@ Signed-off-by: Jakub Kicinski <kuba@kernel.org>
  	airoha_set_gdm_port_fwd_cfg(qdma->eth, REG_GDM_FWD_CFG(port->id),
  				    pse_port);
  
-+	if (netdev->features & NETIF_F_LRO)
++	if (netdev->features & NETIF_F_GRO_HW)
 +		airoha_dev_lro_enable(dev);
 +
  	return 0;
@@ -493,7 +493,7 @@ Signed-off-by: Jakub Kicinski <kuba@kernel.org>
  					    REG_GDM_FWD_CFG(port->id),
  					    FE_PSE_PORT_DROP);
 +
-+	if (netdev->features & NETIF_F_LRO)
++	if (netdev->features & NETIF_F_GRO_HW)
 +		airoha_dev_lro_disable(dev);
 +
  	return 0;
@@ -526,7 +526,7 @@ Signed-off-by: Jakub Kicinski <kuba@kernel.org>
 +	}
 +
 +	airoha_update_netdev_features(dev);
-+	if (netdev->features & NETIF_F_LRO)
++	if (netdev->features & NETIF_F_GRO_HW)
 +		airoha_dev_lro_enable(dev);
  }
  
@@ -543,7 +543,7 @@ Signed-off-by: Jakub Kicinski <kuba@kernel.org>
 +
 +	qdma = airoha_qdma_deref(dev);
 +	if (qdma->users > 1)
-+		features &= ~NETIF_F_LRO;
++		features &= ~NETIF_F_GRO_HW;
 +
 +	return features;
 +}
@@ -553,7 +553,7 @@ Signed-off-by: Jakub Kicinski <kuba@kernel.org>
 +{
 +	struct airoha_gdm_dev *dev = netdev_priv(netdev);
 +
-+	if (features & NETIF_F_LRO)
++	if (features & NETIF_F_GRO_HW)
 +		airoha_dev_lro_enable(dev);
 +	else
 +		airoha_dev_lro_disable(dev);
@@ -599,8 +599,8 @@ Signed-off-by: Jakub Kicinski <kuba@kernel.org>
 -			      NETIF_F_HW_TC;
 -	netdev->features |= netdev->hw_features;
 -	netdev->vlan_features = netdev->hw_features;
-+	netdev->hw_features = AIROHA_HW_FEATURES | NETIF_F_LRO;
-+	netdev->features |= AIROHA_HW_FEATURES;
++	netdev->hw_features = AIROHA_HW_FEATURES | NETIF_F_GRO_HW;
++	netdev->features |= AIROHA_HW_FEATURES | NETIF_F_GRO_HW;
 +	netdev->vlan_features = AIROHA_HW_FEATURES;
  	SET_NETDEV_DEV(netdev, eth->dev);
  
